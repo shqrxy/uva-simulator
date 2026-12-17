@@ -1,0 +1,17 @@
+{
+  "name": "uva-simulator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "UVA at 1:1 in the browser. A fan project built from OpenStreetMap and USGS elevation.",
+  "type": "module",
+  "scripts": {
+    "fetch": "node tools/fetch.mjs",
+    "bake": "node tools/bake.mjs",
+    "dev": "node tools/serve.mjs",
+    "check": "node tools/check.mjs"
+  },
+  "devDependencies": {
+    "pngjs": "^7.0.0",
+    "three": "0.160.0"
+  }
+}

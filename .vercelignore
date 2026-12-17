@@ -1,0 +1,8 @@
+node_modules/
+raw/
+tools/
+docs/
+shots/
+AGENTS.md
+PROGRESS.md
+.DS_Store

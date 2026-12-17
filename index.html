@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UVA Simulator</title>
+<meta name="claude:search" content="UVA Simulator is a 3D browser game of the University of Virginia's Grounds at real scale, built from OpenStreetMap and elevation data. You walk around the Lawn, the Rotunda and the rest of Grounds, with a minimap, a full map and a day-night sky. It looks like a low-poly open-world campus game in navy and orange.">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta name="theme-color" content="#141B2E">
+<meta name="description" content="Explore the University of Virginia's Grounds at 1:1 scale in the browser — walk the Lawn, visit the Rotunda, bike Grounds, or take flight over Charlottesville.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<style>
+:root{--navy:#141B2E;--navy2:#232D4B;--panel:rgba(20,27,46,.84);--line:rgba(255,255,255,.16);--orange:#E57200;--orange2:#F28C28;--ink:#F7F5EF;--dim:#9AA6C0;--brick:#9A4A32;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--navy);color:var(--ink);font:500 13px/1.45 "JetBrains Mono",ui-monospace,Menlo,monospace;-webkit-font-smoothing:antialiased;user-select:none;-webkit-user-select:none;touch-action:none}
+canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.panel{background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.dots{position:absolute;top:-11px;left:0;display:flex;gap:3px}.dots i{width:7px;height:7px;border-radius:50%;border:1.5px solid var(--orange)}.dots i:first-child{background:var(--orange)}
+.k{display:inline-block;padding:0 5px;border:1px solid var(--orange);color:var(--orange);border-radius:2px;font-weight:700;font-size:11px;line-height:16px;margin-right:4px}
+.lab{font-size:10px;letter-spacing:.18em;color:var(--dim);text-transform:uppercase}
+.lab b{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--orange);margin-right:6px;vertical-align:1px}
+.hide{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<!-- ============ LOADING ============ -->
+<style>
+#boot{position:fixed;inset:0;z-index:50;background:radial-gradient(ellipse at 50% 42%,#26345a 0%,#17203a 45%,#0d1324 100%);transition:opacity .6s}
+#boot.out{opacity:0;pointer-events:none}
+#bootfx{position:absolute;inset:0;width:100%;height:100%}
+#boot .coord{position:absolute;left:14px;top:14px;font-size:10px;letter-spacing:.3em;color:var(--dim)}
+#boot .mid{position:absolute;left:50%;top:66%;transform:translateX(-50%);width:min(480px,86vw)}
+#boot .stage{display:flex;justify-content:space-between;align-items:flex-end}
+#boot .stage span{font-size:10px;letter-spacing:.2em;color:var(--dim);text-transform:uppercase}
+#boot .pct{font-size:34px;font-weight:800;color:var(--orange);line-height:1}#boot .pct small{font-size:11px;color:var(--dim)}
+#bootbar{width:100%;height:20px;display:block;margin:6px 0 8px}
+#bootlog{font-size:10px;letter-spacing:.16em;line-height:1.7;color:var(--dim);text-transform:uppercase;min-height:54px}
+#bootlog em{font-style:normal;color:var(--orange);font-weight:700;margin-right:8px}
+#bootmsg{margin-top:10px;font-size:11px;color:#c8d2e8;text-align:center;cursor:pointer}
+#boot .chips{position:absolute;left:14px;bottom:14px;display:grid;gap:8px}
+#boot .chips div{font-size:10px;letter-spacing:.14em;color:var(--dim);padding:4px 8px;border:1px solid var(--line);background:rgba(13,19,36,.7);width:max-content}
+#boot .chips b{color:var(--ink);margin-left:6px}#boot .chips i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--orange);margin-right:6px}
+#boot .by{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);color:var(--orange);font-size:12px;letter-spacing:.08em}
+</style>
+<div id="boot">
+  <canvas id="bootfx"></canvas>
+  <div class="coord">38.0356° N · 78.5034° W · CHARLOTTESVILLE</div>
+  <div class="mid">
+    <div class="stage"><span id="bootstage">Downloading Grounds</span><div class="pct"><span id="bootpct">0</span><small>%</small></div></div>
+    <canvas id="bootbar"></canvas>
+    <div id="bootlog"></div>
+    <div id="bootmsg"></div>
+  </div>
+  <div class="chips"><div><i></i>BRICKS<b id="cBricks">0/78</b></div><div><i></i>HOOS<b id="cHoos">0</b></div><div><i></i>CVILLE<b id="cClock">--:--</b></div></div>
+  <div class="by">a fan project · inspired by GT Simulator</div>
+</div>
+
+<!-- ============ MENU ============ -->
+<style>
+#menu{position:fixed;inset:0;z-index:30;pointer-events:none;background:linear-gradient(90deg,rgba(13,19,36,.78) 0%,rgba(13,19,36,.35) 34%,rgba(13,19,36,0) 55%)}
+#menu>*{pointer-events:auto}
+#menu .col{position:absolute;left:7vw;top:7vh;bottom:3vh;display:flex;flex-direction:column;gap:2vh;width:300px}#menu .col>*{pointer-events:auto}
+#menu .brand{flex:none}
+#menu .brand .c{font-size:10px;letter-spacing:.28em;color:var(--dim)}#menu .brand .c b{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--orange);margin-right:8px;vertical-align:1px}
+.title{font-weight:800;line-height:.92;letter-spacing:.02em;font-size:clamp(40px,min(8.4vw,13vh),112px);margin:10px 0 6px;white-space:nowrap}
+.title span{color:var(--orange);display:block}.title strong{display:block;color:var(--ink)}
+#menu .brand .by{color:var(--orange);font-size:12px;letter-spacing:.06em}#menu .brand .by::before{content:"";display:inline-block;width:30px;height:1px;background:var(--orange);vertical-align:4px;margin-right:10px}
+#mlist{position:relative;width:280px;padding:6px 0;overflow:auto;min-height:0;flex:0 1 auto}
+#mlist button{display:flex;align-items:center;gap:14px;width:100%;padding:clamp(5px,1.1vh,9px) 14px;text-align:left;letter-spacing:.16em;font-size:14px;font-weight:600}
+#mlist button small{display:block;font-size:10px;letter-spacing:.06em;color:var(--dim);font-weight:500;text-transform:none}
+#mlist button .n{flex:none;width:24px;height:24px;border-radius:50%;border:1.5px solid rgba(229,114,0,.6);display:grid;place-items:center;font-size:10px;color:var(--orange);letter-spacing:0}
+#mlist button:hover,#mlist button.on{background:rgba(229,114,0,.12)}
+#mlist button.on .n{background:var(--orange);color:var(--navy);border-color:var(--orange)}
+#mlist button .on-r{margin-left:auto;font-size:10px;letter-spacing:.04em;color:var(--dim);font-weight:500}
+#orbit{position:absolute;right:16px;bottom:30px;width:290px;padding:12px 14px}
+#orbit h3{margin:4px 0 2px;font-size:16px}#orbit .xy{font-size:11px;color:var(--dim)}#orbit p{font-size:11px;color:#cfd7e8;margin:8px 0;border-top:1px solid var(--line);padding-top:8px;min-height:32px}
+#orbit .ft{display:flex;justify-content:space-between;font-size:10px;letter-spacing:.12em;color:var(--dim)}
+#orbit .prog{height:3px;background:rgba(255,255,255,.1);margin-top:8px}#orbit .prog i{display:block;height:100%;background:var(--orange);width:0}
+.osm{position:fixed;right:8px;bottom:4px;font-size:10px;color:var(--dim);z-index:31}.osm a{color:var(--dim)}
+@media (max-width:760px){#orbit{display:none}#menu .col{left:5vw;width:90vw}#mlist{width:100%}}
+</style>
+<div id="menu" class="hide">
+  <div class="col"><div class="brand"><div class="c"><b></b>38.0356° N · 78.5034° W · CHARLOTTESVILLE, VIRGINIA</div>
+    <div class="title"><span>UVA</span><strong>SIMULATOR</strong></div><div class="by">a fan project · not affiliated with UVA</div></div>
+  <div id="mlist" class="panel"><div class="dots"><i></i><i></i><i></i></div></div></div>
+  <div id="orbit" class="panel"><div class="dots"><i></i><i></i><i></i></div>
+    <div class="lab"><b></b><span id="oIdx">ORBIT 01/40</span></div><h3 id="oName">The Rotunda</h3><div class="xy" id="oXY"></div><p id="oFact"></p>
+    <div class="ft"><span id="oTime">16:41 EDT</span><span id="oDate">24 OCT</span><span id="oAlt">ALT 300 m</span></div><div class="prog"><i id="oProg"></i></div></div>
+</div>
+<div class="osm">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></div>
+
+<!-- ============ HUD ============ -->
+<style>
+#hud{position:fixed;inset:0;z-index:20;pointer-events:none}
+#pos{position:absolute;left:14px;top:14px;width:236px;padding:10px 12px}
+#pos h2{margin:3px 0 0;font-size:15px}#pos .sub{font-size:11px;color:var(--dim);margin-bottom:8px}
+#pos .row{display:flex;gap:22px;border-top:1px solid var(--line);padding-top:8px}
+#pos .big{font-size:22px;font-weight:700;line-height:1.1}#pos .mode{font-weight:700;margin-top:4px;letter-spacing:.1em}#pos .mode b{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--orange);margin-right:6px}
+#pos .meta{font-size:10px;color:var(--dim);margin-top:6px;line-height:1.6}
+#lobby{position:absolute;left:14px;top:var(--lobbyTop,196px);padding:4px 10px;font-size:11px;color:#cfd7e8}#lobby::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#6c7894;margin-right:8px}
+#compass{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:min(340px,60vw);height:30px;overflow:hidden;background:linear-gradient(90deg,transparent,rgba(20,27,46,.8) 15%,rgba(20,27,46,.8) 85%,transparent)}
+#ctape{position:absolute;top:0;left:0;height:100%;white-space:nowrap;font-size:11px;color:#c8d2e8}
+#ctape span{position:absolute;top:8px;transform:translateX(-50%)}#ctape span.c{color:var(--ink);font-weight:700}#ctape span.t{top:0;color:rgba(255,255,255,.35)}
+#chead{position:absolute;top:40px;left:50%;transform:translateX(-50%);font-size:11px;font-weight:700;padding:1px 6px;background:var(--panel);border:1px solid var(--orange)}
+#chead::before{content:"";position:absolute;left:50%;top:-8px;width:7px;height:7px;border-radius:50%;background:var(--orange);transform:translateX(-50%)}
+#mini{position:absolute;left:14px;bottom:44px;width:150px;height:150px;border-radius:50%;border:2px solid rgba(229,114,0,.7);box-shadow:0 0 0 4px rgba(20,27,46,.7);pointer-events:auto;cursor:pointer}
+#minilab{position:absolute;left:22px;bottom:14px;padding:2px 8px;font-size:11px}#minilab b{margin-right:16px}
+#hotbar{position:absolute;bottom:30px;left:50%;transform:translateX(-50%);display:flex;gap:6px;align-items:flex-end}
+#hotbar .slot{width:46px;height:46px;position:relative;display:grid;place-items:center;border-radius:6px}
+#hotbar .slot.on{border-color:var(--orange);box-shadow:0 0 0 1px var(--orange)}
+#hotbar .slot i{position:absolute;left:4px;top:1px;font-style:normal;font-size:10px;color:var(--dim)}
+#hotbar .slot svg{width:28px;height:28px;stroke:var(--ink);fill:none;stroke-width:1.8}
+#hotbar .slot.lock svg{opacity:.3}
+#hotbar .side{height:46px;padding:4px 10px;font-size:10px;letter-spacing:.12em;display:flex;flex-direction:column;justify-content:center;color:var(--dim)}#hotbar .side b{color:var(--ink);font-size:13px}
+#modelab{position:absolute;bottom:84px;left:50%;transform:translateX(-50%);font-size:11px;letter-spacing:.18em;padding:1px 8px}
+#keys{position:absolute;bottom:6px;left:50%;transform:translateX(-50%);font-size:11px;color:#c8d2e8;white-space:nowrap}#keys span{margin:0 6px}
+#toasts{position:absolute;left:50%;top:64%;transform:translateX(-50%);display:grid;gap:6px;justify-items:center}
+#toasts div{padding:5px 12px;font-size:12px;animation:tin .3s ease}@keyframes tin{from{opacity:0;transform:translateY(6px)}}
+#toasts div::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--orange);margin-right:8px}
+#lookhint{position:absolute;left:50%;top:56%;transform:translate(-50%,-50%);padding:5px 12px;font-size:12px;letter-spacing:.2em}
+#labels{position:absolute;inset:0;pointer-events:none}#labels div{position:absolute;transform:translate(-50%,-100%);padding:4px 8px;font-size:11px;white-space:nowrap;background:rgba(20,27,46,.88);border:1px solid rgba(207,215,232,.3);box-shadow:0 2px 10px #1118;border-radius:2px;color:var(--ink)}#labels .place-tag b{font:600 11px "JetBrains Mono",monospace;letter-spacing:.035em}#labels .place-tag small{display:block;margin:2px 0 0;color:#c3cde0;font:9px "JetBrains Mono",monospace;letter-spacing:.08em}#labels .shop-tag{border-color:rgba(229,114,0,.65)}#labels .shop-tag small{color:#f0ad62}
+#labels div.wp{border-color:var(--orange)}#labels div.wp::after{content:"";position:absolute;right:-16px;top:50%;width:9px;height:9px;border-radius:50%;border:2px solid var(--orange);transform:translateY(-50%)}
+#labels div small{color:var(--dim);margin-left:6px}
+#interact-prompt{position:absolute;left:50%;top:72px;transform:translateX(-50%);padding:8px 14px;background:rgba(20,27,46,.92);border:1px solid var(--orange);color:var(--ink);font:700 11px "JetBrains Mono",monospace;letter-spacing:.08em;pointer-events:auto;cursor:pointer;white-space:nowrap;box-shadow:0 5px 22px #1119}
+#challenge-hud{position:absolute;right:16px;top:76px;padding:10px 13px;min-width:175px;border-left:3px solid var(--orange);pointer-events:auto}#challenge-hud b,#challenge-hud small{display:block}#challenge-hud b{font-size:10px;margin:5px 0}#challenge-time{font-size:10px;color:var(--dim)}#challenge-cancel{margin-top:8px;padding:4px 9px;border:1px solid var(--line);font-size:9px;font-weight:700;letter-spacing:.12em;color:var(--dim)}#challenge-cancel:hover{border-color:var(--orange);color:var(--ink)}
+#mg-hud{position:absolute;left:50%;top:64px;transform:translateX(-50%);min-width:340px;max-width:94vw;padding:10px 16px;background:rgba(16,23,40,.92);border:1px solid rgba(229,114,0,.55);border-top:3px solid var(--orange);text-align:center;pointer-events:auto;box-shadow:0 8px 28px rgba(0,0,0,.55);border-radius:3px}
+#mg-hud .mg-row{display:flex;justify-content:space-between;align-items:center;gap:14px;font-size:10px;letter-spacing:.15em;color:var(--dim)}
+#mg-hud #mg-dist{display:inline-block;padding:1px 7px;background:var(--orange);color:var(--navy);font-weight:800;font-size:10px;letter-spacing:.08em;border-radius:2px}
+#mg-hud #mg-obj{display:block;margin:5px 0 6px;font-size:12px;font-weight:700;letter-spacing:.04em;color:#fff}
+#mg-hud .mg-bar{height:6px;background:rgba(255,255,255,.12);border-radius:3px;overflow:hidden;margin:4px 0}
+#mg-hud .mg-bar i{display:block;height:100%;background:linear-gradient(90deg,#e57200,#ffb25a);width:100%;transition:width .08s linear}
+#mg-meter-wrap{position:relative;height:12px;background:linear-gradient(90deg,#7f1d1d 0%,#7f1d1d 42%,#16a34a 42%,#16a34a 64%,#7f1d1d 64%,#7f1d1d 100%);border-radius:3px;margin:7px 0;border:1px solid rgba(255,255,255,.25)}
+#mg-meter-dot{position:absolute;top:-3px;width:5px;height:18px;background:#fff;border-radius:2px;transform:translateX(-50%);box-shadow:0 0 6px #fff}
+#mg-hud .mg-actions{display:flex;justify-content:center;align-items:center;gap:10px;margin-top:7px;font-size:9px;color:#cfd7e8;flex-wrap:wrap}
+#mg-hud .mg-actions .k{font-size:9px;line-height:13px;padding:0 4px;margin-right:3px}
+#mg-quit{padding:2px 8px;border:1px solid rgba(229,114,0,.55);font-size:9px;font-weight:700;letter-spacing:.1em;color:var(--ink)}#mg-quit:hover{border-color:var(--orange);background:rgba(229,114,0,.18)}
+.mg-cat{grid-column:1/-1;font-size:10px;letter-spacing:.18em;color:var(--orange);padding:10px 0 2px;border-bottom:1px solid var(--line)}
+.mg-card{padding:12px;border:1px solid var(--line);background:rgba(255,255,255,.03);display:flex;flex-direction:column;gap:5px}
+.mg-card h4{margin:0;font-size:13px}.mg-card p{font-size:10px;margin:0;color:var(--dim);flex:1}.mg-card .mg-meta{font-size:9px;color:#ffb25a}
+.mg-card button{margin-top:4px;padding:6px 10px;font-size:10px;font-weight:800;letter-spacing:.1em;background:var(--orange);color:var(--navy)}
+#fps{position:absolute;right:10px;top:10px;font-size:10px;color:var(--dim)}
+#touch{position:absolute;inset:0;pointer-events:auto}#touch .stick{position:absolute;width:110px;height:110px;border-radius:50%;border:2px solid rgba(255,255,255,.25);display:none}#touch .stick i{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px;border-radius:50%;background:rgba(229,114,0,.6)}
+#touch .btns{position:absolute;right:18px;bottom:110px;display:grid;grid-template-columns:repeat(2,58px);gap:10px}#touch .btns button{width:58px;height:58px;border-radius:50%;font-size:10px;font-weight:700;letter-spacing:.08em}
+#touch .tr{position:absolute;right:14px;top:14px;display:flex;gap:8px}#touch .tr button{padding:8px 10px;font-size:11px}
+@media (max-width:760px){#pos{width:190px;padding:8px}#pos .big{font-size:17px}#mini{width:110px;height:110px;bottom:118px}#minilab{bottom:92px}#hotbar{bottom:22px}#keys{display:none}#compass{top:50px}#chead{top:82px}}
+</style>
+<div id="hud" class="hide">
+  <div id="pos" class="panel"><div class="dots"><i></i><i></i><i></i></div>
+    <div class="lab"><b></b>POSITION</div><h2 id="pName">The Lawn</h2><div class="sub" id="pSub">Academical Village</div>
+    <div class="row"><div><div class="lab">TIME · EDT</div><div class="big" id="pTime">16:55</div></div><div><div class="lab">MODE</div><div class="mode"><b></b><span id="pMode">WALK</span></div></div></div>
+    <div class="meta"><span id="pXY"></span><br><span id="pElev"></span></div></div>
+  <div id="lobby" class="panel">Single-player · saved in this browser</div>
+  <div id="compass"><div id="ctape"></div></div><div id="chead">000°</div>
+  <canvas id="mini" width="300" height="300"></canvas><div id="minilab" class="panel"><span class="k">M</span><b>MAP</b><span id="miniR">250 m</span></div>
+  <div id="modelab" class="panel">WALK</div>
+  <div id="hotbar"></div>
+  <div id="keys"></div>
+  <div id="toasts"></div>
+  <div id="lookhint" class="panel">CLICK TO LOOK AROUND</div>
+  <button id="interact-prompt" class="hide" aria-label="Explore nearby place"></button>
+  <aside id="challenge-hud" class="panel hide" aria-live="polite"><span class="lab">LAWN LOOP</span><b id="challenge-stage">RUN TO THE ROTUNDA</b><small id="challenge-time">0.0 S</small><button id="challenge-cancel" type="button">CANCEL</button></aside>
+  <aside id="mg-hud" class="panel hide" aria-live="polite"><div class="mg-row"><span id="mg-title">MINIGAME</span><span id="mg-dist" class="hide">0 m</span><span id="mg-time">0.0s</span></div><b id="mg-obj"></b><div class="mg-bar"><i id="mg-stam"></i></div><div id="mg-meter-wrap" class="hide"><i id="mg-meter-dot"></i></div><div class="mg-actions"><span id="mg-action-hint"></span><span><span class="k">R</span>RESET</span><button id="mg-quit" type="button">ESC · QUIT</button></div></aside>
+  <div id="labels"></div>
+  <div id="fps"></div>
+  <div id="touch" class="hide"><div class="stick"><i></i></div>
+    <div class="tr"><button class="panel" data-t="scan">SCAN</button><button class="panel" data-t="map">MAP</button><button class="panel" data-t="pause">II</button></div>
+    <div class="btns"><button class="panel" data-t="run">RUN</button><button class="panel" data-t="jump">JUMP</button></div></div>
+</div>
+
+<!-- ============ MAP ============ -->
+<style>
+#map{position:fixed;inset:0;z-index:40;background:#0f1628}
+#mapc{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
+#map .hd{position:absolute;left:12px;right:12px;top:12px;display:flex;align-items:center;gap:8px;padding:8px 12px}
+#map .hd .xy{font-size:11px;color:var(--dim)}#map .hd .sp{flex:1}
+#map .hd button{padding:6px 12px;border:1px solid var(--line);font-weight:700;letter-spacing:.1em}#map .hd button.x{border-color:var(--orange)}
+#map .lg{position:absolute;left:12px;bottom:34px;padding:10px 12px;font-size:11px;display:grid;gap:4px}
+#map .lg i{display:inline-block;width:12px;height:10px;margin-right:8px;vertical-align:-1px}
+#map .ft{position:absolute;right:12px;bottom:12px;padding:4px 10px;font-size:11px;color:var(--dim)}
+</style>
+<div id="map" class="hide"><canvas id="mapc"></canvas>
+  <div class="hd panel"><div><div class="lab"><b></b>GROUNDS MAP</div><div class="xy" id="mapxy"></div></div><div class="sp"></div>
+    <button id="mclear" class="hide" type="button">CLEAR WAYPOINT</button><button id="mz1">+</button><button id="mz2">−</button><button id="mme">ME</button><button class="x" id="mx">CLOSE</button></div>
+  <div class="lg panel"><div class="dots"><i></i><i></i><i></i></div>
+    <div><i style="background:#E57200;border-radius:50%;width:10px"></i>Landmark</div><div><i style="background:#d9c28f"></i>Landmark building</div><div><i style="background:#3d5a8a"></i>UVA building</div><div><i style="background:#8a6a3a"></i>House</div><div><i style="background:#2f5d3a"></i>Grass and fields</div><div><i style="background:#f0a828;border:1.5px solid #fff;border-radius:50%;width:10px"></i>UTS Bus</div><div><i style="background:#1c7a4c;border:1.5px solid #f2cf72;border-radius:50%;width:10px"></i>Free Trolley</div><div><i style="border-top:2px dashed #E57200;height:0"></i>Waypoint</div></div>
+  <div class="ft panel">Drag or arrows to pan · wheel or + − to zoom · click a place to set a waypoint</div></div>
+
+<!-- ============ MODALS ============ -->
+<style>
+#modal{position:fixed;inset:0;z-index:45;display:grid;place-items:center;background:rgba(8,12,24,.55)}
+#modal .box{position:relative;width:min(640px,92vw);max-height:84vh;overflow:auto;padding:16px 18px}
+#modal .hd{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:12px}
+#modal h2{margin:2px 0 0;font-size:22px}
+#modal .x{padding:6px 12px;border:1px solid var(--line);font-weight:700;letter-spacing:.1em}
+#modal .ft{display:flex;justify-content:space-between;align-items:center;margin-top:16px}
+#modal .go{background:var(--orange);color:var(--navy);padding:9px 18px;font-weight:800;letter-spacing:.12em}
+#modal .ghost{border:1px solid var(--line);padding:9px 14px;font-weight:700;letter-spacing:.1em}
+#modal p{color:#cfd7e8;margin:6px 0}
+#modal .sec{border-top:1px solid var(--line);padding:12px 0}
+#modal .sec>.lab{margin-bottom:8px}
+#modal .seg{display:flex;flex-wrap:wrap;gap:4px}#modal .seg button{border:1px solid var(--line);padding:6px 10px;font-size:11px;font-weight:700;letter-spacing:.08em}#modal .seg button.on{background:var(--orange);color:var(--navy);border-color:var(--orange)}
+#modal .note{font-size:11px;color:var(--dim);margin-top:6px}
+#modal input[type=text]{width:100%;font:inherit;font-size:16px;padding:9px 10px;background:rgba(255,255,255,.06);border:1px solid var(--line);color:var(--ink)}
+#modal input[type=range]{width:100%;accent-color:var(--orange)}
+#modal .grid2{display:grid;grid-template-columns:1fr auto;gap:4px 18px;font-size:12px}#modal .grid2 .r{text-align:right;white-space:nowrap}
+#modal .steps{display:flex;gap:6px}#modal .steps i{width:8px;height:8px;border-radius:50%;background:rgba(255,255,255,.2)}#modal .steps i.on{background:var(--orange)}
+#modal .keys{display:flex;flex-wrap:wrap;gap:10px 18px;margin:12px 0}#modal .keys div{display:flex;align-items:center;gap:6px;font-size:12px}
+#modal .stage{height:150px;margin:6px 0 12px;background:repeating-linear-gradient(0deg,rgba(154,74,50,.12) 0 9px,transparent 9px 10px),#101833;display:grid;place-items:center;border:1px solid var(--line)}
+.travel-options{display:grid;gap:7px}.travel-option{width:100%;display:grid;grid-template-columns:42px 1fr auto;gap:10px;align-items:center;padding:12px;border:1px solid var(--line);text-align:left}.travel-option:hover,.travel-option:focus-visible{border-color:var(--orange);background:rgba(229,114,0,.08)}.travel-option .n{display:grid;place-items:center;width:34px;height:34px;border:1px solid var(--orange);border-radius:50%;color:var(--orange);font-weight:700}.travel-option b,.travel-option small{display:block}.travel-option small{font-size:10px;color:var(--dim);margin-top:3px}.travel-option>span:last-child{font-size:9px;color:var(--orange)}
+.place-stats{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:9px;color:var(--dim)}.fact-list{padding:0 0 0 18px;color:#e5e2dc;font-size:12px;line-height:1.7}.source-row{padding:10px 0;color:var(--dim);font-size:9px;line-height:1.7;border-top:1px solid var(--line)}.source-row a{color:#ffb25a}.book-tabs{display:flex;gap:6px;margin-bottom:8px}.book-tabs button{padding:7px 12px;border:1px solid var(--line);font-size:10px;letter-spacing:.1em}.book-tabs button.on{background:var(--orange);color:var(--navy);border-color:var(--orange)}.book-search{width:100%;padding:9px 10px;background:rgba(255,255,255,.05);border:1px solid var(--line);color:var(--ink);font:inherit}.book-list{max-height:48vh;overflow:auto}.book-row{display:grid;grid-template-columns:minmax(0,1fr) 66px 66px;gap:6px;align-items:center;padding:9px 3px;border-bottom:1px solid var(--line)}.book-row b,.book-row small{display:block}.book-row b{font:500 13px Georgia,serif}.book-row small{color:var(--dim);font-size:8px;margin-top:3px}.book-challenge{padding:22px 8px}.book-challenge h3{font:500 28px Georgia,serif;margin:8px 0}.book-challenge p{max-width:460px;line-height:1.7}.book-challenge>b{display:block;margin:18px 0;color:#ffb25a;font-size:11px}.book-challenge .go{margin-top:8px}
+.challenge-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.challenge-grid .book-challenge{padding:16px 14px;border:1px solid var(--line);background:rgba(255,255,255,.025)}.challenge-grid .book-challenge h3{font-size:23px}.challenge-grid .book-challenge p{font-size:11px;min-height:56px}.challenge-grid .book-challenge .go{width:100%}
+.book-row[hidden]{display:none}
+@media(max-width:760px){#interact-prompt{top:101px;max-width:90vw;overflow:hidden;text-overflow:ellipsis;font-size:9px}#challenge-hud{right:10px;top:135px;min-width:145px;padding:8px 10px}#hotbar{gap:3px}#hotbar .slot{width:40px;height:42px}#hotbar .side{padding:4px 6px;font-size:8px;letter-spacing:.05em}.travel-option{grid-template-columns:34px 1fr}.travel-option>span:last-child{grid-column:2}.book-row{grid-template-columns:minmax(0,1fr) 54px 54px}.challenge-grid{grid-template-columns:1fr;max-height:48vh;overflow:auto}.challenge-grid .book-challenge p{min-height:0}}
+</style>
+<div id="modal" class="hide"><div class="box panel"><div class="dots"><i></i><i></i><i></i></div><div id="mbody"></div></div></div>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
