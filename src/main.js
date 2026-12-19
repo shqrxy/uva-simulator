@@ -84,9 +84,9 @@ function askForRawFile() {
 }
 async function getData() {
   let manifest = null;
-  try { const r = await fetch('data/manifest.json'); if (r.ok) manifest = await r.json(); } catch (e) { }
+  try { const r = await fetch('data/manifest.json', { cache: 'no-cache' }); if (r.ok) manifest = await r.json(); } catch (e) { } // always revalidate: old browsers may hold a stale copy
   if (manifest) {
-    const wgBytes = manifest.walkgraph || 0;
+    const wgBytes = manifest.walkgraph || 760000; // fetch the walk network even if an old manifest omits it
     const totalBytes = manifest.world + manifest.terrain + wgBytes;
     let pw = 0, pt = 0, pg = 0; const upd = () => boot.set(0.05 + 0.45 * (pw * manifest.world + pt * manifest.terrain + pg * wgBytes) / totalBytes);
     const wgPromise = wgBytes ? fetchWithProgress('data/walkgraph.json', wgBytes, p => { pg = p; upd(); }).catch(() => null) : Promise.resolve(null);
