@@ -9,6 +9,8 @@ import { factFor, typeLabel } from './facts.js';
 import { dm, inside } from './geom.js';
 import { store, openModal, closeModal, modalOpen, howToPlay, settingsPanel, customize, controls, credits, whatsNew, contribute, pauseMenu, fmtHour } from './ui.js';
 import { MinigameManager, MINIGAME_DEFS, CATEGORIES } from './minigames.js';
+import { openPlanner, checkSharedDay } from './planner.js';
+import { createRouteView, legColor } from './route-view.js';
 
 const $ = id => document.getElementById(id);
 const boot = createBoot();
@@ -84,9 +86,12 @@ async function getData() {
   let manifest = null;
   try { const r = await fetch('data/manifest.json'); if (r.ok) manifest = await r.json(); } catch (e) { }
   if (manifest) {
-    let pw = 0, pt = 0; const upd = () => boot.set(0.05 + 0.45 * (pw * manifest.world + pt * manifest.terrain) / (manifest.world + manifest.terrain));
-    const [world, terrain] = await Promise.all([fetchWithProgress('data/world.json', manifest.world, p => { pw = p; upd(); }), fetchWithProgress('data/terrain.json', manifest.terrain, p => { pt = p; upd(); })]);
-    return { world, terrain };
+    const wgBytes = manifest.walkgraph || 0;
+    const totalBytes = manifest.world + manifest.terrain + wgBytes;
+    let pw = 0, pt = 0, pg = 0; const upd = () => boot.set(0.05 + 0.45 * (pw * manifest.world + pt * manifest.terrain + pg * wgBytes) / totalBytes);
+    const wgPromise = wgBytes ? fetchWithProgress('data/walkgraph.json', wgBytes, p => { pg = p; upd(); }).catch(() => null) : Promise.resolve(null);
+    const [world, terrain, walkgraph] = await Promise.all([fetchWithProgress('data/world.json', manifest.world, p => { pw = p; upd(); }), fetchWithProgress('data/terrain.json', manifest.terrain, p => { pt = p; upd(); }), wgPromise]);
+    return { world, terrain, walkgraph };
   }
   const saved = await idb.get('map'); if (saved) { boot.set(.5); return saved; }
   boot.cancelSlow(); boot.msg('');
@@ -95,11 +100,12 @@ async function getData() {
 async function load() {
   boot.stage(0);
   boot.stage(1);
-  const { world, terrain } = await getData();
+  const { world, terrain, walkgraph } = await getData();
   boot.stage(2); boot.set(.52); await frame(); boot.stage(3); boot.set(.55); await frame();
   const marks = { 4: .6, 5: .66, 6: .78, 7: .84, 8: .9 };
   W = await buildWorld(scene, { world, terrain }, app.quality, async (i) => { boot.stage(i); boot.set(marks[i] || .9); await frame(); });
   W.world = world;
+  W.walkgraph = walkgraph || null;
   app.applyDensity();
   boot.stage(9); boot.set(.94); await frame();
   app.sky = new Sky(scene, app.quality);
@@ -107,12 +113,138 @@ async function load() {
   app.player.mesh.visible = false;
   app.map = new MapRender(world, W.terrain, W.landmarks);
   app.mg = new MinigameManager(scene, W, app);
+  app.routeView = createRouteView(scene, W.terrain);
+  app.activeLegIdx = -1;
+  app.setActiveLeg = (idx, opts = {}) => {
+    const legs = app.dayPlan?.legs;
+    if (!legs?.length) return;
+    const clamped = Math.max(0, Math.min(legs.length - 1, idx));
+    app.activeLegIdx = clamped;
+    const leg = legs[clamped];
+    const col = legColor(clamped);
+    app.routeView?.setLeg(leg, col);
+    if (app.mode === 'menu' && !opts.openFullMap) startGame('lawn');
+    if (leg.toClass) setWaypoint({ x: leg.toClass.x, z: leg.toClass.z, name: leg.toLabel });
+    $('rh-leg').textContent = `LEG ${clamped + 1}/${legs.length} · ${leg.toLabel.toUpperCase()}`;
+    $('rh-cue').textContent = leg.route.instructions?.[0]?.text || 'Follow the orange path';
+    $('rh-meta').textContent = `${Math.round(leg.route.dist)} m · ~${Math.max(1, Math.ceil(leg.route.time / 60))} min`;
+    $('route-hud')?.classList.remove('hide');
+    if (opts.openFullMap) {
+      openMap();
+      if (opts.zoom && leg.route.points?.length >= 4) {
+        const pts = leg.route.points;
+        let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+        for (let i = 0; i < pts.length; i += 2) {
+          if (pts[i] < x0) x0 = pts[i]; if (pts[i] > x1) x1 = pts[i];
+          if (pts[i + 1] < z0) z0 = pts[i + 1]; if (pts[i + 1] > z1) z1 = pts[i + 1];
+        }
+        mapView.x = (x0 + x1) * 0.5;
+        mapView.z = (z0 + z1) * 0.5;
+        const span = Math.max(160, x1 - x0, z1 - z0);
+        mapView.s = Math.max(0.25, Math.min(3.0, (Math.min(innerWidth, innerHeight) * 0.65) / span));
+        drawMap();
+      }
+    }
+  };
+  app.clearDayRoute = () => {
+    app.activeLegIdx = -1;
+    app.routeView?.clear();
+    $('route-hud')?.classList.add('hide');
+    if (app.mode === 'map') drawMap();
+  };
+  $('rh-prev')?.addEventListener('click', () => { if (app.dayPlan?.legs?.length) app.setActiveLeg(app.activeLegIdx - 1); });
+  $('rh-next')?.addEventListener('click', () => { if (app.dayPlan?.legs?.length) app.setActiveLeg(app.activeLegIdx + 1); });
+  $('rh-hide')?.addEventListener('click', () => app.clearDayRoute());
+  app.previewState = null;
+  app.stopPreview = () => {
+    if (!app.previewState) return;
+    app.previewState = null;
+    $('preview-hud')?.classList.add('hide');
+    if (app.mode === 'play') toast('Preview ended.');
+  };
+  $('pv-exit')?.addEventListener('click', () => app.stopPreview());
+  app.walkLeg = idx => {
+    const leg = app.dayPlan?.legs?.[idx];
+    const pts = leg?.route?.points;
+    if (!leg || !pts || pts.length < 4) return;
+    if (app.mode !== 'play') startGame('lawn');
+    app.stopPreview();
+    const x0 = pts[0], z0 = pts[1], x1 = pts[2], z1 = pts[3];
+    const yaw = Math.atan2(x1 - x0, z1 - z0);
+    app.setActiveLeg(idx, { openFullMap: false });
+    setTravelMode(leg.route.mode === 'bike' ? 'bike' : 'walk');
+    app.player.place(x0, z0, yaw);
+    app.player.camYaw = Math.atan2(-(x1 - x0), -(z1 - z0));
+    const est = Math.max(15, Math.round(leg.route.time));
+    const ex = pts[pts.length - 2], ez = pts[pts.length - 1];
+    challenge = {
+      label: `Walk Leg ${idx + 1}`,
+      route: [{ x: ex, z: ez, name: leg.toLabel }],
+      index: 0,
+      started: performance.now(),
+      estSec: est,
+      isSchedule: true,
+    };
+    setWaypoint({ x: ex, z: ez, name: leg.toLabel });
+    lastChallengeTime = ''; lastChallengeStage = '';
+    $('challenge-hud').classList.remove('hide');
+    $('challenge-hud').querySelector('.lab').textContent = `LEG ${idx + 1} · EST ${Math.floor(est / 60)}m ${est % 60}s`;
+    toast(`Walk to ${leg.toLabel} · target ${Math.floor(est / 60)}m ${est % 60}s`);
+  };
+  app.previewLeg = idx => {
+    const leg = app.dayPlan?.legs?.[idx];
+    const pts = leg?.route?.points;
+    if (!leg || !pts || pts.length < 4) return;
+    if (app.mode !== 'play') startGame('lawn');
+    app.setActiveLeg(idx, { openFullMap: false });
+    const cum = [0];
+    for (let i = 2; i < pts.length; i += 2) {
+      cum.push(cum[cum.length - 1] + Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]));
+    }
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    app.previewState = { leg, pts, cum, total: cum[cum.length - 1] || 1, t: 0, dur: 15, reduced };
+    const pvLbl = $('pv-label');
+    if (pvLbl) pvLbl.textContent = `PREVIEW · LEG ${idx + 1}: ${leg.toLabel.toUpperCase()}${reduced ? ' (STATIC)' : ''}`;
+    $('preview-hud')?.classList.remove('hide');
+    document.exitPointerLock?.();
+  };
+  app.raceSchedule = () => {
+    const legs = app.dayPlan?.legs;
+    if (!legs?.length) return;
+    const pts0 = legs[0].route?.points;
+    if (!pts0 || pts0.length < 4) return;
+    if (app.mode !== 'play') startGame('lawn');
+    app.stopPreview();
+    setTravelMode('walk');
+    app.setActiveLeg(0, { openFullMap: false });
+    app.player.place(pts0[0], pts0[1], Math.atan2(pts0[2] - pts0[0], pts0[3] - pts0[1]));
+    const stops = legs.map(l => {
+      const p = l.route.points;
+      return { x: p[p.length - 2], z: p[p.length - 1], name: l.toLabel };
+    });
+    const totalEst = Math.round(legs.reduce((s, l) => s + l.route.time, 0));
+    challenge = {
+      label: 'Race My Schedule',
+      route: stops,
+      index: 0,
+      started: performance.now(),
+      estSec: totalEst,
+      isSchedule: true,
+      legs,
+    };
+    setWaypoint(stops[0]);
+    lastChallengeTime = ''; lastChallengeStage = '';
+    $('challenge-hud').classList.remove('hide');
+    $('challenge-hud').querySelector('.lab').textContent = 'RACE MY SCHEDULE';
+    toast(`Race My Schedule · ${legs.length} classes · est ${Math.ceil(totalEst / 60)} min`);
+  };
   boot.stage(10); boot.set(.98); await frame();
   setupMenu(); setupHud(); setupInput();
   // warm up shaders with one render before showing the menu
   menuCam(0, 0); app.sky.update(app.hour, camera.position, 0); renderer.compile(scene, camera); renderer.render(scene, camera);
   boot.stage(11); boot.finish();
   if (!store.get('guided', false)) setTimeout(() => howToPlay(app), 900);
+  if (/^#day=/.test(location.hash || '')) setTimeout(() => checkSharedDay(app), 350);
   requestAnimationFrame(loop);
 }
 load().catch(e => { console.error(e); boot.fail('Part of the game did not arrive. Check the connection, then tap here to try again.'); });
@@ -173,9 +305,9 @@ let orbit = { i: 0, t: 0, dur: 11, list: [] };
 const menuWant = new THREE.Vector3();
 function setupMenu() {
   orbit.list = W.landmarks.slice(0, 40);
-  const items = [['DASH THE LAWN', 'Main game · Rotunda ↔ Homer Statue', ''], ['FIELD BOOK', 'Side games, places & personal bests', ''], ['START ON THE LAWN', 'Free roam at the Rotunda', ''], ['START ON RUGBY ROAD', 'Near the Mad Bowl', ''], ['CUSTOMIZE', '', ''], ['SETTINGS', '', ''], ['HOW TO PLAY', '', ''], ['WHAT IS NEW', '', ''], ['CONTROLS', '', ''], ['CREDITS', '', ''], ['CONTRIBUTE', '', '']];
-  const acts = [() => startMainGame(), () => openFieldBook(), () => startGame('lawn'), () => startGame('rugby'), () => customize(app), () => settingsPanel(app), () => howToPlay(app), () => whatsNew(app), () => controls(), () => credits(W.world), () => contribute()];
-  $('mlist').insertAdjacentHTML('beforeend', items.map(([t, s, r], i) => `<button data-i="${i}" class="${i === 2 ? 'on' : ''}"><span class="n">${String(i + 1).padStart(2, '0')}</span><span>${t}${s ? `<small>${s}</small>` : ''}</span>${r ? `<span class="on-r">${r}</span>` : ''}</button>`).join(''));
+  const items = [['FIND MY CLASSES', 'Plan your day & walk between classes', ''], ['DASH THE LAWN', 'Main game · Rotunda ↔ Homer Statue', ''], ['FIELD BOOK', 'Side games, places & personal bests', ''], ['START ON THE LAWN', 'Free roam at the Rotunda', ''], ['START ON RUGBY ROAD', 'Near the Mad Bowl', ''], ['CUSTOMIZE', '', ''], ['SETTINGS', '', ''], ['HOW TO PLAY', '', ''], ['WHAT IS NEW', '', ''], ['CONTROLS', '', ''], ['CREDITS', '', ''], ['CONTRIBUTE', '', '']];
+  const acts = [() => openPlanner(app), () => startMainGame(), () => openFieldBook(), () => startGame('lawn'), () => startGame('rugby'), () => customize(app), () => settingsPanel(app), () => howToPlay(app), () => whatsNew(app), () => controls(), () => credits(W.world), () => contribute()];
+  $('mlist').insertAdjacentHTML('beforeend', items.map(([t, s, r], i) => `<button data-i="${i}" class="${i === 0 ? 'on' : ''}"><span class="n">${String(i + 1).padStart(2, '0')}</span><span>${t}${s ? `<small>${s}</small>` : ''}</span>${r ? `<span class="on-r">${r}</span>` : ''}</button>`).join(''));
   const btns = [...$('mlist').querySelectorAll('button')];
   btns.forEach((b, i) => { b.onclick = () => { app.audio.start(); acts[i](); }; b.onmouseenter = () => { btns.forEach(x => x.classList.toggle('on', x === b)); }; });
   addEventListener('keydown', e => {
@@ -239,8 +371,8 @@ let lastChallengeTime = '', lastChallengeStage = '', lastFpsStr = '';
 
 const SLOTS = [['WALK', '<circle cx="14" cy="5" r="2.5"/><path d="M14 8v8l-4 7M14 16l4 7M9 12l5-3 5 3"/>', true], ['BIKE', '<circle cx="7" cy="19" r="4"/><circle cx="21" cy="19" r="4"/><path d="M7 19l5-9h6l3 9M12 10l-2-3h-3M18 10l-1-3h3"/>', true], ['WAHOO', '<ellipse cx="14" cy="14" rx="8" ry="4"/><path d="M6 14l-4-4v8z M18 12h1"/>', true]];
 function setupHud() {
-  $('hotbar').innerHTML = SLOTS.map(([n, svg], i) => `<button class="slot panel ${i === 0 ? 'on' : ''}" data-i="${i}" title="${n} · ${i + 1}" aria-label="${n}, key ${i + 1}"><i>${i + 1}</i><svg viewBox="0 0 28 28">${svg}</svg></button>`).join('') + `<button class="side panel" id="garage-open">E · TRAVEL<b>GARAGE</b></button><button class="side panel" id="games-open" style="border-color:var(--orange);color:#ffb25a">G<b>DASH</b></button><button class="side panel" id="fieldbook-open">J<b>FIELD BOOK</b></button>`;
-  $('hotbar').querySelectorAll('.slot').forEach(s => s.onclick = () => pickSlot(+s.dataset.i)); $('garage-open').onclick = openGarage; $('games-open').onclick = () => startMainGame(); $('fieldbook-open').onclick = () => openFieldBook();
+  $('hotbar').innerHTML = SLOTS.map(([n, svg], i) => `<button class="slot panel ${i === 0 ? 'on' : ''}" data-i="${i}" title="${n} · ${i + 1}" aria-label="${n}, key ${i + 1}"><i>${i + 1}</i><svg viewBox="0 0 28 28">${svg}</svg></button>`).join('') + `<button class="side panel" id="garage-open">E · TRAVEL<b>GARAGE</b></button><button class="side panel" id="classes-open" style="border-color:var(--orange);color:#ffb25a">K<b>CLASSES</b></button><button class="side panel" id="games-open">G<b>DASH</b></button><button class="side panel" id="fieldbook-open">J<b>FIELD BOOK</b></button>`;
+  $('hotbar').querySelectorAll('.slot').forEach(s => s.onclick = () => pickSlot(+s.dataset.i)); $('garage-open').onclick = openGarage; $('games-open').onclick = () => startMainGame(); $('classes-open').onclick = () => openPlanner(app); $('fieldbook-open').onclick = () => openFieldBook();
   $('interact-prompt').onclick = () => handleInteract();
   $('challenge-cancel').onclick = () => cancelChallenge();
   $('mg-quit')?.addEventListener('click', () => app.mg?.stop());
@@ -413,18 +545,28 @@ function updateChallenge() {
   if (d < 16) {
     challenge.index++;
     if (challenge.index >= challenge.route.length) {
+      const label = challenge.label;
+      if (challenge.isSchedule) {
+        const diff = Math.round(challenge.estSec - elapsed);
+        const note = diff >= 0 ? `${diff}s under est` : `${Math.abs(diff)}s over est`;
+        challenge = null; $('challenge-hud').classList.add('hide'); clearWaypoint();
+        toast(`${label} · ${elapsed.toFixed(1)}s (${note})`);
+        return;
+      }
       const key = challenge.label === 'Lawn Loop' ? 'lawnLoopBest' : 'pavilionWalkBest', best = store.get(key, null);
       if (best === null || elapsed < best) store.set(key, elapsed);
-      const label = challenge.label;
       challenge = null; $('challenge-hud').classList.add('hide'); clearWaypoint();
       toast(`${label} · ${elapsed.toFixed(1)} seconds`);
       return;
+    }
+    if (challenge.isSchedule && challenge.legs) {
+      app.setActiveLeg?.(challenge.index, { openFullMap: false });
     }
     setWaypoint(challenge.route[challenge.index]);
     toast(challenge.route[challenge.index - 1].name + ' reached. Next: ' + challenge.route[challenge.index].name + '.');
   }
   if (challenge) {
-    const tStr = `${elapsed.toFixed(1)} S`;
+    const tStr = challenge.estSec ? `${elapsed.toFixed(1)}s / ${challenge.estSec}s EST` : `${elapsed.toFixed(1)} S`;
     const sStr = `STOP ${challenge.index + 1}/${challenge.route.length} · ${stop.name.toUpperCase()}`;
     if (tStr !== lastChallengeTime) { $('challenge-time').textContent = tStr; lastChallengeTime = tStr; }
     if (sStr !== lastChallengeStage) { $('challenge-stage').textContent = sStr; lastChallengeStage = sStr; }
@@ -558,6 +700,23 @@ function hudUpdate(dt) {
     if (W.ambient?.getTransitState) {
       app.map.drawTransit(g, W.ambient.getTransitState(), mc.width, mc.height, P.pos.x, P.pos.z, sc, rot, false, 1, null);
     }
+    const activeLeg = app.dayPlan?.legs?.[app.activeLegIdx];
+    if (activeLeg?.route?.points?.length >= 4) {
+      const pts = activeLeg.route.points;
+      g.save();
+      g.strokeStyle = legColor(app.activeLegIdx);
+      g.lineWidth = 4;
+      g.lineJoin = 'round';
+      g.lineCap = 'round';
+      if (app.activeLegIdx === 0) g.setLineDash([7, 5]);
+      g.beginPath();
+      for (let i = 0; i < pts.length; i += 2) {
+        const sp = app.map.toScreen(pts[i], pts[i + 1], mc.width, mc.height, P.pos.x, P.pos.z, sc, rot);
+        if (i === 0) g.moveTo(sp[0], sp[1]); else g.lineTo(sp[0], sp[1]);
+      }
+      g.stroke();
+      g.restore();
+    }
     if (waypoint) {
       const wp = app.map.toScreen(waypoint.x, waypoint.z, mc.width, mc.height, P.pos.x, P.pos.z, sc, rot);
       const cx = mc.width / 2, cy = mc.height / 2;
@@ -669,6 +828,68 @@ function drawMap() {
   if (W.ambient?.getTransitState) {
     app.map.drawTransit(g, W.ambient.getTransitState(), c.width, c.height, mapView.x, mapView.z, mapView.s * dpr, 0, mapView.s > 0.75, dpr, mapHoverTransit);
   }
+  const mapLegs = app.dayPlan?.legs;
+  const mr = $('map-route');
+  if (mapLegs?.length) {
+    for (let li = 0; li < mapLegs.length; li++) {
+      const leg = mapLegs[li], pts = leg.route?.points;
+      if (!pts || pts.length < 4) continue;
+      const col = legColor(li);
+      const isAct = li === app.activeLegIdx;
+      g.save();
+      g.lineJoin = 'round'; g.lineCap = 'round';
+      g.strokeStyle = 'rgba(10,14,24,0.85)';
+      g.lineWidth = (isAct ? 8 : 6) * dpr;
+      if (li === 0) g.setLineDash([9 * dpr, 7 * dpr]);
+      g.beginPath();
+      for (let i = 0; i < pts.length; i += 2) {
+        const [x, y] = app.map.toScreen(pts[i], pts[i + 1], c.width, c.height, mapView.x, mapView.z, mapView.s * dpr);
+        if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+      }
+      g.stroke();
+      g.strokeStyle = col;
+      g.lineWidth = (isAct ? 5 : 3.5) * dpr;
+      g.stroke();
+      g.setLineDash([]);
+      // Directional arrows spaced along the leg
+      let lastAx = -9999, lastAy = -9999;
+      for (let i = 0; i < pts.length - 2; i += 2) {
+        const [x0, y0] = app.map.toScreen(pts[i], pts[i + 1], c.width, c.height, mapView.x, mapView.z, mapView.s * dpr);
+        const [x1, y1] = app.map.toScreen(pts[i + 2], pts[i + 3], c.width, c.height, mapView.x, mapView.z, mapView.s * dpr);
+        const mx = (x0 + x1) * 0.5, my = (y0 + y1) * 0.5;
+        if (Math.hypot(x1 - x0, y1 - y0) < 18 * dpr || Math.hypot(mx - lastAx, my - lastAy) < 76 * dpr) continue;
+        lastAx = mx; lastAy = my;
+        const ang = Math.atan2(y1 - y0, x1 - x0);
+        g.save(); g.translate(mx, my); g.rotate(ang);
+        g.fillStyle = '#fff'; g.beginPath(); g.moveTo(5 * dpr, 0); g.lineTo(-4 * dpr, -3.5 * dpr); g.lineTo(-4 * dpr, 3.5 * dpr); g.closePath(); g.fill();
+        g.restore();
+      }
+      g.restore();
+    }
+    // Numbered pins at each class destination
+    for (let li = 0; li < mapLegs.length; li++) {
+      const leg = mapLegs[li], pts = leg.route?.points;
+      if (!pts || pts.length < 2) continue;
+      const ex = pts[pts.length - 2], ez = pts[pts.length - 1];
+      const [px2, py2] = app.map.toScreen(ex, ez, c.width, c.height, mapView.x, mapView.z, mapView.s * dpr);
+      const col = legColor(li);
+      const rPin = (li === app.activeLegIdx ? 12 : 10) * dpr;
+      g.fillStyle = col; g.strokeStyle = '#fff'; g.lineWidth = (li === app.activeLegIdx ? 3 : 2) * dpr;
+      g.beginPath(); g.arc(px2, py2, rPin, 0, 6.283); g.fill(); g.stroke();
+      g.fillStyle = '#fff'; g.font = `800 ${11 * dpr}px "JetBrains Mono",monospace`; g.textAlign = 'center';
+      g.fillText(String(li + 1), px2, py2 + 4 * dpr);
+    }
+    g.textAlign = 'left';
+    if (mr) {
+      mr.classList.remove('hide');
+      mr.innerHTML = `<div class="mr-hd"><span>${esc(app.dayPlan.day)} ROUTE</span><button type="button" id="mr-clear" style="color:var(--orange);font-size:9px;font-weight:700">CLEAR</button></div>` +
+        mapLegs.map((leg, li) => `<button type="button" class="mr-leg${li === app.activeLegIdx ? ' on' : ''}" data-mr="${li}"><span class="mr-sw" style="background:${legColor(li)}"></span><span><b>${li + 1}. ${esc(leg.toLabel)}</b><small>${Math.round(leg.route.dist)} m · ${Math.max(1, Math.ceil(leg.route.time / 60))} min</small></span></button>`).join('');
+      mr.querySelector('#mr-clear').onclick = () => app.clearDayRoute?.();
+      mr.querySelectorAll('[data-mr]').forEach(b => b.onclick = () => app.setActiveLeg?.(+b.dataset.mr, { openFullMap: true, zoom: true }));
+    }
+  } else if (mr) {
+    mr.classList.add('hide');
+  }
   if (waypoint) { const [x, y] = app.map.toScreen(waypoint.x, waypoint.z, c.width, c.height, mapView.x, mapView.z, mapView.s * dpr); g.strokeStyle = '#E57200'; g.lineWidth = 3 * dpr; g.beginPath(); g.arc(x, y, 10 * dpr, 0, 6.283); g.stroke(); }
   const P = app.player, [px, py] = app.map.toScreen(P.pos.x, P.pos.z, c.width, c.height, mapView.x, mapView.z, mapView.s * dpr);
   drawPlayerArrow(g, px, py, Math.atan2(Math.sin(P.yaw), -Math.cos(P.yaw)), 10 * dpr);
@@ -724,16 +945,17 @@ const emptyInput = { f: 0, s: 0, run: false, jump: false, up: false, down: false
 function setupInput() {
   setupMapInput();
   addEventListener('keydown', e => {
-    if (e.target.tagName === 'INPUT') return;
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
     if (e.code === 'Tab') e.preventDefault();
     keys[e.code] = true; app.audio.start();
     if (app.mode === 'map') { if (e.code === 'KeyM' || e.code === 'Escape') closeMap(); const st = 60 / mapView.s; if (e.code === 'ArrowLeft') mapView.x -= st; if (e.code === 'ArrowRight') mapView.x += st; if (e.code === 'ArrowUp') mapView.z -= st; if (e.code === 'ArrowDown') mapView.z += st; if (e.key === '+' || e.key === '=') mapView.s *= 1.2; if (e.key === '-') mapView.s /= 1.2; if (/Arrow|Equal|Minus/.test(e.code)) drawMap(); return; }
     if (app.mode !== 'play') { if (e.code === 'Escape' && modalOpen()) closeModal(); return; }
     if (modalOpen()) { if (e.code === 'Escape') closeModal(); return; }
-    if (e.code === 'Escape') { if (app.mg?.active) { app.mg.stop(); return; } pauseMenu(app); }
+    if (e.code === 'Escape') { if (app.previewState) { app.stopPreview(); return; } if (app.mg?.active) { app.mg.stop(); return; } pauseMenu(app); }
     if (e.code === 'KeyM') openMap();
     if (e.code === 'KeyE') openGarage();
     if (e.code === 'KeyG') startMainGame();
+    if (e.code === 'KeyK') openPlanner(app);
     if (e.code === 'KeyJ') openFieldBook();
     if (e.code === 'KeyQ') handleInteract();
     if (app.mg?.active) {
@@ -794,7 +1016,40 @@ function loop(now) {
       const ak = app.settings.invert ? -1 : 1;
       if (keys.ArrowLeft) P.camYaw += dt * 2 * app.settings.sens; if (keys.ArrowRight) P.camYaw -= dt * 2 * app.settings.sens;
       if (keys.ArrowUp) P.camPitch = Math.max(-.35, P.camPitch - dt * ak); if (keys.ArrowDown) P.camPitch = Math.min(1.25, P.camPitch + dt * ak);
-      if (app.ridingTransit) {
+      if (app.previewState) {
+        const pv = app.previewState;
+        pv.t += dt;
+        const pts = pv.pts, cum = pv.cum;
+        if (pv.reduced) {
+          const mx = (pts[0] + pts[pts.length - 2]) * 0.5, mz = (pts[1] + pts[pts.length - 1]) * 0.5;
+          const span = Math.max(80, pv.total * 0.65);
+          const my = W.terrain.heightAt(mx, mz);
+          camera.position.set(mx, my + Math.min(180, span * 0.75), mz + Math.min(180, span * 0.65));
+          camera.lookAt(mx, my + 2, mz);
+        } else {
+          const u = Math.min(1, pv.t / pv.dur);
+          const dist = u * pv.total;
+          let seg = 0;
+          while (seg < cum.length - 2 && cum[seg + 1] < dist) seg++;
+          const segLen = Math.max(1e-3, cum[seg + 1] - cum[seg]);
+          const f = Math.max(0, Math.min(1, (dist - cum[seg]) / segLen));
+          const px = pts[seg * 2] + (pts[seg * 2 + 2] - pts[seg * 2]) * f;
+          const pz = pts[seg * 2 + 1] + (pts[seg * 2 + 3] - pts[seg * 2 + 1]) * f;
+          const ld = Math.min(pv.total, dist + 28);
+          let lseg = seg;
+          while (lseg < cum.length - 2 && cum[lseg + 1] < ld) lseg++;
+          const lLen = Math.max(1e-3, cum[lseg + 1] - cum[lseg]);
+          const lf = Math.max(0, Math.min(1, (ld - cum[lseg]) / lLen));
+          const lx = pts[lseg * 2] + (pts[lseg * 2 + 2] - pts[lseg * 2]) * lf;
+          const lz = pts[lseg * 2 + 1] + (pts[lseg * 2 + 3] - pts[lseg * 2 + 1]) * lf;
+          const py = W.terrain.heightAt(px, pz), ly = W.terrain.heightAt(lx, lz);
+          transitCamWant.set(px, py + 18, pz);
+          camera.position.lerp(transitCamWant, Math.min(1, dt * 6 + 0.15));
+          transitCamLook.set(lx, ly + 2.5, lz);
+          camera.lookAt(transitCamLook);
+          if (u >= 1) app.stopPreview();
+        }
+      } else if (app.ridingTransit) {
         const t = app.ridingTransit;
         const ty = W.terrain.heightAt(t.x, t.z);
         P.pos.set(t.x, ty + 1.2, t.z);
@@ -833,6 +1088,16 @@ function loop(now) {
   W.ambient?.update(dt, app.hour, night, tAll, focus, app.mode === 'play' && !app.ridingTransit ? app.player.pos : null);
   if (Math.hypot(fx + 468, fz - 452) < 450) W.verve?.update(tAll, night);
   if (app.mode === 'play') app.mg?.update(dt, tAll, keys, camera);
+  if (app.mode === 'play' && app.routeView?.activeLeg) {
+    const info = app.routeView.update(tAll, app.player.pos);
+    if (info) {
+      const cueTxt = info.arrived ? 'You have arrived!' : info.text;
+      const metaTxt = info.arrived ? 'Click › for your next leg.' : `Next turn in ${info.distToCue} m · ${info.distRem} m left`;
+      const cueEl = $('rh-cue'), metaEl = $('rh-meta');
+      if (cueEl && cueEl.textContent !== cueTxt) cueEl.textContent = cueTxt;
+      if (metaEl && metaEl.textContent !== metaTxt) metaEl.textContent = metaTxt;
+    }
+  }
   app.audio.update(dt, night, app.mode === 'play' ? (W.ambient?.trafficProx || 0) : 0);
   if (app.mode === 'play' || app.mode === 'map') hudUpdate(dt);
   if (app.mode === 'map') { mapRedrawAcc += dt; if (mapRedrawAcc > 0.12) { mapRedrawAcc = 0; drawMap(); } }

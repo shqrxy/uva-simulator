@@ -58,4 +58,32 @@ for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
 const terrain = { z, x0, y0, tw, th, enc: 'int16le-decimeters', b64: Buffer.from(H.buffer).toString('base64') };
 fs.mkdirSync('raw', { recursive: true });
 fs.writeFileSync('raw/uva-map-data.json', JSON.stringify({ osm, terrain }));
-console.log('Wrote raw/uva-map-data.json. Next: npm run bake');
+console.log('Wrote raw/uva-map-data.json.');
+
+console.log('Overpass (walk graph with node IDs)…');
+const walkQuery = `[out:json][timeout:240][bbox:${S},${W},${N},${E}];
+(
+  way["highway"~"^(footway|path|pedestrian|steps|living_street|residential|service|unclassified|tertiary|tertiary_link|secondary|secondary_link|primary|primary_link|cycleway|track|corridor)$"];
+  node["entrance"]; node["door"]; node["highway"="crossing"]; node["crossing"]; node["highway"="traffic_signals"];
+);
+out body; >; out skel qt;`;
+const walkRes = await fetch('https://overpass-api.de/api/interpreter', {
+  method: 'POST', body: 'data=' + encodeURIComponent(walkQuery),
+  headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'uva-simulator-bake/1' }
+});
+if (!walkRes.ok) throw new Error('Overpass walk ' + walkRes.status);
+const walkJson = await walkRes.json();
+const walkKeep = /^(highway|footway|sidewalk|crossing|crossing:signals|steps|step_count|incline|surface|access|foot|bicycle|indoor|level|tunnel|bridge|layer|name|ramp|wheelchair|area|entrance|door)$/;
+const wtg = t => { const o = {}; for (const k in (t || {})) if (walkKeep.test(k)) o[k] = t[k]; return o; };
+const walkRaw = { bbox: BBOX, ts: walkJson.osm3s?.timestamp_osm_base || '', nodes: [], ways: [] };
+for (const e of walkJson.elements || []) {
+  if (e.type === 'node') {
+    const tags = wtg(e.tags);
+    const hasTags = Object.keys(tags).length > 0;
+    walkRaw.nodes.push(hasTags ? [e.id, r6(e.lat), r6(e.lon), tags] : [e.id, r6(e.lat), r6(e.lon)]);
+  } else if (e.type === 'way' && e.nodes) {
+    walkRaw.ways.push([e.id, e.nodes, wtg(e.tags)]);
+  }
+}
+fs.writeFileSync('raw/uva-walk.json', JSON.stringify(walkRaw));
+console.log(`Wrote raw/uva-walk.json (${walkRaw.nodes.length} nodes, ${walkRaw.ways.length} ways). Next: npm run bake`);

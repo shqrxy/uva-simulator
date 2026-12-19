@@ -78,6 +78,47 @@ Spec: `docs/BUILD_PROMPT.md`. The project is a single-player fan simulator; mult
   - Connected building-filtered pedestrian paths, ~28% side-by-side walking pairs/trios, crosswalk pausing on red lights, stationary campus life clusters (seated students on Rotunda/Cabell steps & Lawn benches, Corner café patio patrons, daylight Lawn lounging + animated frisbee toss), 18 instanced cyclists with rotating wheels, aligned Scott Stadium crowd, road/wall-aware Lawn squirrels, and colonnade-perched birds.
   - Added 3-tier distance LOD (`<180 m`, `180–450 m`, `>450 m`) and a `"CROWD & TRAFFIC"` (`LOW` / `NORMAL` / `BUSY`) setting saved via `store`.
 
+## "My Classes" Phase 1: Walk Graph Data
+- **Overpass fetch (`tools/fetch.mjs`, `raw/uva-walk.json`)**: Added a second Overpass query fetching the full walking network with node IDs, entrances, doors, crossings, and traffic signals (`30,734` nodes, `6,390` ways, `1,864 KB`, `ts=2026-12-18T22:00:05Z`).
+- **Walk-graph bake (`src/walk-bake.js`, `tools/bake.mjs`, `data/walkgraph.json`, `data/manifest.json`)**: Added pure ES module baking `raw/uva-walk.json` + `world.json` + `terrain.json` into `data/walkgraph.json` (`761,483` bytes / `743.6 KB` raw, `264.6 KB` gzipped). Stats: `10,294` nodes, `13,798` edges, `348` names, `30` components (`9,886` main-component nodes), `205` snapped gaps, `4,386 / 4,627` buildings linked (`203` exact entrance-linked, `4,183` approx).
+- **Aliases (`src/places.js`)**: Verified 22 regex aliases against `data/world.json` (`monroe`, `ohill`, `runk`, `afc`, `pavilion` / OSM `Pavillion V` spelling, etc.); omitted `maury` since it did not match any building in `world.json`.
+- **Verification (`tools/route-test.mjs`, Node v18.20.4)**:
+  - `[1]` Doors in main component: `4,511 / 4,594` (`98.19%`, target `>= 98%`, `isolatedBuildings: []`).
+  - `[2]` Aliases checked: `22`, unresolved: `0`.
+  - `[3]` A* vs Dijkstra (`200` random door pairs): `0` mismatches, `0.0000s` maxDiff (target `<= 0.1s`). Fixed `MAX_SPEED` upper bound across steep `steps` edges so the heuristic stays admissible.
+  - `[4]` Speed (`500` random A* queries): `686.8ms` total, `1.37ms` avg (target `< 15ms`).
+- **App wiring (`src/main.js`)**: `getData()` now fetches `data/walkgraph.json` when present in `data/manifest.json` (falling back gracefully to `null`), and `load()` attaches `W.walkgraph`.
+
+## "My Classes" Phase 2: Routing Core
+- **Routing engine (`src/route-core.js`, `src/route-worker.js`)**: Pure ES module with binary min-heap A*, multi-door building endpoint selection, Tobler's hiking function scaled to `1.35 m/s` flat walk pace, stair-step timing (`0.5s` up / `0.4s` down), crossing/signal wait penalties (`10s` signal / `3.5s` unsignalized), soft-surface & road-kind weights, `accessible` step-free mode (with nearest step-free door fallback for stair-only entrances like The Rotunda), `bike` mode (`4.5 m/s` base, skipping steps & `NO_BIKE` edges), and turn-by-turn instruction generation (`>= 32°` turns, named ways, steps, crossings). Wrapped in `src/route-worker.js` to keep pathfinding off the render thread.
+- **Verification (`tools/route-test.mjs`, Node v18.20.4 — ALL PASSED)**:
+  - `[1]` Doors in main component: `4,511 / 4,594` (`98.19%`).
+  - `[2]` Aliases checked: `22`, unresolved: `0`.
+  - `[3]` A* vs Dijkstra (`200` pairs): `0` mismatches, `0.0000s` maxDiff.
+  - `[4]` Speed (`500` A* queries): `1,049.5ms` total, `2.10ms` avg (target `< 15ms`).
+  - `[5]` 6 UVA sanity pairs (walk / accessible / bike):
+    - Rotunda → Old Cabell Hall: `450 m` (`5m 21s`, `+4.2/-8.3 m`, `3` steps) | acc: `432 m` (`5m 20s`, `0` steps via nearby step-free fallback) | bike: `432 m` (`1m 37s`).
+    - Chemistry Building → Gilmer Hall: `214 m` (`2m 35s`, `+2.3/-1.8 m`, `11` steps) | acc: `213 m` (`2m 39s`, `0` steps) | bike: `213 m` (`0m 49s`).
+    - Newcomb Hall → Rice Hall: `697 m` (`8m 53s`, `+10.1/-13.7 m`, `1` step, `2` crossings) | acc: `870 m` (`11m 7s`, `0` steps) | bike: `722 m` (`2m 55s`).
+    - O'Hill Dining → Clark Hall: `908 m` (`11m 17s`, `+12.0/-18.1 m`, `8` steps, `4` crossings) | acc: `941 m` (`11m 52s`, `0` steps) | bike: `926 m` (`3m 49s`).
+    - Shannon Library → Aquatic & Fitness Center: `1,029 m` (`11m 42s`, `+18.2/-17.4 m`, `48` steps, `3` crossings) | acc: `1,070 m` (`13m 55s`, `0` steps) | bike: `1,067 m` (`4m 20s`).
+    - Runk Dining → James Monroe Hall: `1,729 m` (`22m 49s`, `+38.8/-40.2 m`, `2` steps, `12` crossings) | acc: `1,874 m` (`24m 46s`, `0` steps) | bike: `1,832 m` (`7m 31s`).
+
+## "My Classes" Phase 3: Planner UI
+- **Planner module (`src/planner.js`)**: Implemented `RouteClient` (Web Worker wrapper for `src/route-worker.js` with graceful fallback to `createRouter` on main thread), building directory deduplication & fuzzy search using `ALIASES` (`src/places.js`), day tabs (`TODAY` in `America/New_York` + `MON–FRI`), starting-point picker (building search or `"USE MY SPOT"`), class editor (course, room, fuzzy building autocomplete, 5-min start/end times `7:00 AM–10:00 PM`, auto-sorting, overlap flagging), accessible step-free toggle, arrive-early buffer (`0–15 min`, default `3 min`), and `MAP MY DAY` timeline with `Easy` / `Tight` / `Won't make it` badges, bike/leave-early alternatives, Leave by time, and totals (`dist`, `climb`, `steps`, `on foot`). Saved through `store` as `schedule.v1`.
+- **Navigation & styles (`src/main.js`, `src/ui.js`, `index.html`)**: Added `MY CLASSES` under `DASH THE LAWN` in the main menu, `K · CLASSES` hotbar button, `KeyK` shortcut (ignoring `INPUT`/`TEXTAREA`/`SELECT`), `K` entry in Controls, and modal styles matching the navy/orange HUD theme.
+
+## "My Classes" Phase 4: Map, Minimap, 3D Ribbon & Turn-by-Turn Card
+- **3D route renderer (`src/route-view.js`)**: Terrain-draped glowing ribbon (`+0.30 m` above `heightAt`, subdivided every `4 m`, `1.8 m` wide) with animated forward-flowing chevrons (`prefers-reduced-motion` respected), translucent pulsing destination beacon beam, and live cue progression (`update(t, playerPos)`).
+- **Full map & minimap (`src/main.js`, `index.html`)**: Orange-to-navy leg color ramp (`leg 0` dashed), spaced directional arrows, numbered destination pins (`1`, `2`, `3`…), active leg ring, click-to-zoom `#map-route` panel, and active leg line on the circular minimap.
+- **Planner handoff & HUD (`src/planner.js`, `src/main.js`, `index.html`)**: Added `FOLLOW IN 3D`, `SHOW ON MAP (M)`, clickable timeline legs, and compact `#route-hud` turn-by-turn card with next instruction, distance remaining, and `‹` / `›` / `×` controls wired to the existing waypoint chip.
+
+## "My Classes" Phase 5: Extras
+- **Travel modes (`src/planner.js`, `src/ambient.js`)**: Exposed `getStops()` from `src/ambient.js` so the planner reuses the exact live UTS bus stop coordinates. Added a `WALK` | `BIKE` | `UTS BUS` segmented toggle (saved on `schedule.v1.mode`). `UTS BUS` routes walk→nearest stop + bus estimate (`7.2 m/s` + `4 min` avg wait) + walk→destination, showing the leg breakdown alongside direct walk time.
+- **Paste-a-schedule parser (`src/planner.js`, `index.html`)**: Added collapsible `PASTE SCHEDULE` textarea + `PARSE` button supporting lenient formats (`M`, `T`, `W`, `R`/`Th`, `F`, 12h/24h, hyphen/en-dash, optional room numbers), fuzzy building matching via `searchBuildings()`, preview table highlighting unmatched buildings in orange, and `IMPORT MATCHED` saving to the right weekdays.
+- **Share link (`src/planner.js`, `src/main.js`)**: Added `SHARE LINK` button encoding the active day into `#day=<base64url(JSON)>` and copying to clipboard; exported `checkSharedDay(app)` to detect `#day=` on load and prompt to import that day.
+- **Practice & Race (`src/main.js`, `src/planner.js`, `index.html`)**: Added per-leg `WALK IT` (`app.walkLeg(idx)`) teleporting to leg start with a timed `#challenge-hud` vs estimate, per-leg `PREVIEW` (`app.previewLeg(idx)`) flying the camera along the route in ~15 s (static elevated overview under `prefers-reduced-motion`; `Esc` or click exits via `#preview-hud`), and `RACE MY SCHEDULE` (`app.raceSchedule()`) running all legs sequentially with the active 3D ribbon advancing per stop.
+
 ## Remaining roadmap
 - Playtest landmark scale, geometry and collision against the live scene; refine the Dome Room and mapped Lawn details.
 - Review Shannon's entrance and Corner sign placement against the map preview; building exterior treatment remains procedural and can be refined landmark by landmark.

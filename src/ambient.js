@@ -58,6 +58,7 @@ export function buildAmbient(world, terrain, AV, quality = 'medium', opts = {}) 
       densityScale = DENSITY_MULT[densityKey];
     },
     getTransitState() { return transitState; },
+    getStops() { return stops; },
     nearestTransit(x, z, maxDist = 8.5) {
       let best = null, bestD = maxDist;
       for (let i = 0; i < transitState.length; i++) {

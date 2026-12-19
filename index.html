@@ -169,6 +169,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
   <div id="lookhint" class="panel">CLICK TO LOOK AROUND</div>
   <button id="interact-prompt" class="hide" aria-label="Explore nearby place"></button>
   <aside id="challenge-hud" class="panel hide" aria-live="polite"><span class="lab">LAWN LOOP</span><b id="challenge-stage">RUN TO THE ROTUNDA</b><small id="challenge-time">0.0 S</small><button id="challenge-cancel" type="button">CANCEL</button></aside>
+  <aside id="route-hud" class="panel hide" aria-live="polite"><div class="rh-hd"><span class="lab" id="rh-leg">LEG 1</span><div class="rh-btns"><button id="rh-prev" type="button" title="Previous leg">‹</button><button id="rh-next" type="button" title="Next leg">›</button><button id="rh-hide" type="button" title="Hide route">×</button></div></div><b id="rh-cue">Follow the orange path</b><small id="rh-meta"></small></aside>
+  <aside id="preview-hud" class="panel hide" aria-live="polite"><span id="pv-label">PREVIEW</span><button id="pv-exit" type="button">ESC · EXIT</button></aside>
   <aside id="mg-hud" class="panel hide" aria-live="polite"><div class="mg-row"><span id="mg-title">MINIGAME</span><span id="mg-dist" class="hide">0 m</span><span id="mg-time">0.0s</span></div><b id="mg-obj"></b><div class="mg-bar"><i id="mg-stam"></i></div><div id="mg-meter-wrap" class="hide"><i id="mg-meter-dot"></i></div><div class="mg-actions"><span id="mg-action-hint"></span><span><span class="k">R</span>RESET</span><button id="mg-quit" type="button">ESC · QUIT</button></div></aside>
   <div id="labels"></div>
   <div id="fps"></div>
@@ -191,6 +193,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 <div id="map" class="hide"><canvas id="mapc"></canvas>
   <div class="hd panel"><div><div class="lab"><b></b>GROUNDS MAP</div><div class="xy" id="mapxy"></div></div><div class="sp"></div>
     <button id="mclear" class="hide" type="button">CLEAR WAYPOINT</button><button id="mz1">+</button><button id="mz2">−</button><button id="mme">ME</button><button class="x" id="mx">CLOSE</button></div>
+  <aside id="map-route" class="panel hide"></aside>
   <div class="lg panel"><div class="dots"><i></i><i></i><i></i></div>
     <div><i style="background:#E57200;border-radius:50%;width:10px"></i>Landmark</div><div><i style="background:#d9c28f"></i>Landmark building</div><div><i style="background:#3d5a8a"></i>UVA building</div><div><i style="background:#8a6a3a"></i>House</div><div><i style="background:#2f5d3a"></i>Grass and fields</div><div><i style="background:#f0a828;border:1.5px solid #fff;border-radius:50%;width:10px"></i>UTS Bus</div><div><i style="background:#1c7a4c;border:1.5px solid #f2cf72;border-radius:50%;width:10px"></i>Free Trolley</div><div><i style="border-top:2px dashed #E57200;height:0"></i>Waypoint</div></div>
   <div class="ft panel">Drag or arrows to pan · wheel or + − to zoom · click a place to set a waypoint</div></div>
@@ -220,7 +223,78 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .place-stats{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:9px;color:var(--dim)}.fact-list{padding:0 0 0 18px;color:#e5e2dc;font-size:12px;line-height:1.7}.source-row{padding:10px 0;color:var(--dim);font-size:9px;line-height:1.7;border-top:1px solid var(--line)}.source-row a{color:#ffb25a}.book-tabs{display:flex;gap:6px;margin-bottom:8px}.book-tabs button{padding:7px 12px;border:1px solid var(--line);font-size:10px;letter-spacing:.1em}.book-tabs button.on{background:var(--orange);color:var(--navy);border-color:var(--orange)}.book-search{width:100%;padding:9px 10px;background:rgba(255,255,255,.05);border:1px solid var(--line);color:var(--ink);font:inherit}.book-list{max-height:48vh;overflow:auto}.book-row{display:grid;grid-template-columns:minmax(0,1fr) 66px 66px;gap:6px;align-items:center;padding:9px 3px;border-bottom:1px solid var(--line)}.book-row b,.book-row small{display:block}.book-row b{font:500 13px Georgia,serif}.book-row small{color:var(--dim);font-size:8px;margin-top:3px}.book-challenge{padding:22px 8px}.book-challenge h3{font:500 28px Georgia,serif;margin:8px 0}.book-challenge p{max-width:460px;line-height:1.7}.book-challenge>b{display:block;margin:18px 0;color:#ffb25a;font-size:11px}.book-challenge .go{margin-top:8px}
 .challenge-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.challenge-grid .book-challenge{padding:16px 14px;border:1px solid var(--line);background:rgba(255,255,255,.025)}.challenge-grid .book-challenge h3{font-size:23px}.challenge-grid .book-challenge p{font-size:11px;min-height:56px}.challenge-grid .book-challenge .go{width:100%}
 .book-row[hidden]{display:none}
-@media(max-width:760px){#interact-prompt{top:101px;max-width:90vw;overflow:hidden;text-overflow:ellipsis;font-size:9px}#challenge-hud{right:10px;top:135px;min-width:145px;padding:8px 10px}#hotbar{gap:3px}#hotbar .slot{width:40px;height:42px}#hotbar .side{padding:4px 6px;font-size:8px;letter-spacing:.05em}.travel-option{grid-template-columns:34px 1fr}.travel-option>span:last-child{grid-column:2}.book-row{grid-template-columns:minmax(0,1fr) 54px 54px}.challenge-grid{grid-template-columns:1fr;max-height:48vh;overflow:auto}.challenge-grid .book-challenge p{min-height:0}}
+#modal .box.planner-box{width:min(760px,95vw);max-height:88vh}
+.pl-tabs{flex-wrap:wrap}
+.pl-start-row{display:flex;gap:8px;align-items:center}
+.pl-ac-wrap{position:relative;flex:1;min-width:0}
+.pl-ac{position:absolute;left:0;right:0;top:100%;z-index:5;background:#11192e;border:1px solid var(--orange);max-height:200px;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.55)}
+.pl-ac button{display:block;width:100%;text-align:left;padding:7px 10px;font-size:12px;border-bottom:1px solid rgba(255,255,255,.08)}
+.pl-ac button:hover{background:rgba(229,114,0,.22)}
+.pl-ac-empty{padding:8px 10px;font-size:11px;color:var(--dim)}
+.pl-list{display:grid;gap:6px}
+.pl-empty{font-size:11px;color:var(--dim);padding:6px 0}
+.pl-row{display:grid;grid-template-columns:28px 1fr auto;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);background:rgba(255,255,255,.025)}
+.pl-row.pl-overlap{border-color:#ef4444;background:rgba(239,68,68,.08)}
+.pl-row-num{width:24px;height:24px;border-radius:50%;background:var(--orange);color:var(--navy);font-weight:800;font-size:11px;display:grid;place-items:center}
+.pl-row-info b{font-size:12px}.pl-row-info small{color:var(--dim);font-size:10px}.pl-row-info div{font-size:11px;color:#cfd7e8}
+.pl-warn{color:#f87171;font-weight:800}
+.pl-del{padding:4px 9px!important;font-size:14px}
+.pl-add-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.pl-span2{grid-column:1/-1}
+.pl-time{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;letter-spacing:.1em;color:var(--dim);background:rgba(255,255,255,.04);border:1px solid var(--line);padding:6px 8px}
+.pl-time select,.pl-buf select{background:#11192e;color:var(--ink);border:1px solid var(--line);font:inherit;font-size:12px;padding:3px 6px}
+.pl-add-ft{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px}
+.pl-opts{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px}
+.pl-buf{font-size:11px;color:var(--dim);display:flex;align-items:center;gap:6px}
+.pl-status{padding:12px;border:1px solid var(--line);font-size:12px;color:#cfd7e8;margin-top:8px}
+.pl-err{border-color:#ef4444;color:#fca5a5}
+.pl-plan{border-top:1px solid var(--line);padding-top:12px;margin-top:6px}
+.pl-summary{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center;padding:10px 12px;background:rgba(229,114,0,.09);border:1px solid rgba(229,114,0,.4);margin-bottom:10px}
+.pl-leave small,.pl-totals small{display:block;font-size:9px;letter-spacing:.14em;color:var(--dim)}
+.pl-leave b{display:block;font-size:20px;color:var(--orange)}
+.pl-leave span,.pl-totals span{font-size:10px;color:#cfd7e8}
+.pl-totals{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.pl-totals b{font-size:14px;display:block}
+.pl-legs{display:grid;gap:7px}
+.pl-leg{padding:9px 11px;border:1px solid var(--line);border-left-width:4px;background:rgba(255,255,255,.025)}
+.pl-leg.pl-easy{border-left-color:#22c55e}
+.pl-leg.pl-tight{border-left-color:#f59e0b}
+.pl-leg.pl-late{border-left-color:#ef4444}
+.pl-leg-hd{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px}
+.pl-leg-meta{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:10px;color:var(--dim);margin-top:4px}
+.pl-badge{font-size:9px;font-weight:800;letter-spacing:.1em;padding:2px 7px;border-radius:2px}
+.pl-badge.pl-easy{background:rgba(34,197,94,.2);color:#86efac}
+.pl-badge.pl-tight{background:rgba(245,158,11,.2);color:#fcd34d}
+.pl-badge.pl-late{background:rgba(239,68,68,.22);color:#fca5a5}
+.pl-alt{font-size:10px;color:#ffb25a;margin-top:4px}
+.pl-actions{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+.pl-leg-click{cursor:pointer}.pl-leg-click:hover{border-color:var(--orange);background:rgba(229,114,0,.09)}
+.pl-sec-hd{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+.pl-sm{padding:4px 9px!important;font-size:10px!important}
+.pl-paste{margin-bottom:10px;padding:8px;border:1px solid var(--line);background:rgba(255,255,255,.02)}
+.pl-paste textarea{width:100%;font:inherit;font-size:11px;padding:7px 9px;background:#0f1628;color:var(--ink);border:1px solid var(--line);resize:vertical}
+.pl-preview-table{width:100%;border-collapse:collapse;font-size:10px;margin-top:8px}
+.pl-preview-table th,.pl-preview-table td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left}
+.pl-preview-table th{color:var(--dim);font-size:9px;letter-spacing:.1em;text-transform:uppercase}
+.pl-preview-table tr.pl-unmatched td{background:rgba(229,114,0,.18);color:#ffb25a}
+.pl-leg-btns{display:flex;gap:6px;margin-top:6px}
+.pl-leg-btns button{padding:3px 9px!important;font-size:9px!important;letter-spacing:.08em}
+#preview-hud{position:absolute;left:50%;top:64px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:7px 14px;border-left:3px solid var(--orange);pointer-events:auto;font-size:11px;font-weight:700;letter-spacing:.1em;z-index:25}
+#preview-hud button{padding:3px 9px;border:1px solid var(--orange);font-size:10px;color:var(--orange)}
+#route-hud{position:absolute;right:16px;bottom:94px;width:min(280px,84vw);padding:10px 12px;border-left:3px solid var(--orange);pointer-events:auto;box-shadow:0 6px 22px rgba(0,0,0,.45)}
+#route-hud .rh-hd{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#route-hud .rh-btns{display:flex;gap:4px}
+#route-hud .rh-btns button{width:22px;height:22px;border:1px solid var(--line);font-size:12px;line-height:1;display:grid;place-items:center;color:var(--dim)}
+#route-hud .rh-btns button:hover{border-color:var(--orange);color:var(--ink)}
+#route-hud #rh-cue{display:block;font-size:12px;margin:5px 0 3px;color:var(--ink)}
+#route-hud #rh-meta{display:block;font-size:10px;color:var(--dim)}
+#map-route{position:absolute;right:12px;top:68px;width:min(270px,82vw);max-height:58vh;overflow:auto;padding:10px 12px;display:grid;gap:6px;z-index:2}
+#map-route .mr-hd{display:flex;justify-content:space-between;align-items:center;font-size:10px;letter-spacing:.14em;color:var(--dim)}
+#map-route .mr-leg{display:flex;align-items:center;gap:8px;text-align:left;padding:6px 8px;border:1px solid var(--line);font-size:11px;background:rgba(255,255,255,.03)}
+#map-route .mr-leg.on{border-color:var(--orange);background:rgba(229,114,0,.14)}
+#map-route .mr-sw{flex:none;width:10px;height:10px;border-radius:50%}
+#map-route .mr-leg small{display:block;font-size:9px;color:var(--dim)}
+@media(max-width:760px){#interact-prompt{top:101px;max-width:90vw;overflow:hidden;text-overflow:ellipsis;font-size:9px}#challenge-hud{right:10px;top:135px;min-width:145px;padding:8px 10px}#hotbar{gap:3px}#hotbar .slot{width:40px;height:42px}#hotbar .side{padding:4px 6px;font-size:8px;letter-spacing:.05em}.travel-option{grid-template-columns:34px 1fr}.travel-option>span:last-child{grid-column:2}.book-row{grid-template-columns:minmax(0,1fr) 54px 54px}.challenge-grid{grid-template-columns:1fr;max-height:48vh;overflow:auto}.challenge-grid .book-challenge p{min-height:0}.pl-add-grid,.pl-summary{grid-template-columns:1fr}.pl-totals{grid-template-columns:repeat(2,1fr)}}
 </style>
 <div id="modal" class="hide"><div class="box panel"><div class="dots"><i></i><i></i><i></i></div><div id="mbody"></div></div></div>
 
